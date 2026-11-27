@@ -1,0 +1,26 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/datastore-fs",
+  "version": "1.0.0",
+  "runtime": "lua51",
+  "entrypoint": "main.lua",
+  "kind": "datastore",
+  "description": "Atomic local filesystem objects",
+  "guarantees": "Atomic single-object replacement on supported local filesystems; cooperating writers lock writes. No multi-key transactions or NFS guarantee. Backups are your responsibility.",
+  "config": {
+    "path": {
+      "type": "path",
+      "default": ".runnel/data"
+    }
+  },
+  "requires": {
+    "commands": []
+  },
+  "operations": [
+    "get",
+    "put",
+    "delete",
+    "list"
+  ],
+  "provider_api": "runnel.objects/v1"
+}

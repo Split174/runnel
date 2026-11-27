@@ -1,0 +1,246 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/ssh",
+  "version": "1.0.0",
+  "runtime": "lua51",
+  "entrypoint": "main.lua",
+  "kind": "actions",
+  "description": "OpenSSH actions with strict known_hosts verification",
+  "actions": {
+    "exec": {
+      "description": "Run an explicit remote command",
+      "inputs": {
+        "host": {
+          "type": "string",
+          "required": true
+        },
+        "port": {
+          "type": "integer"
+        },
+        "user": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "duration",
+          "default": "30s"
+        },
+        "key_file": {
+          "type": "path"
+        },
+        "private_key": {
+          "type": "secret"
+        },
+        "known_hosts": {
+          "type": "path"
+        },
+        "proxy_jump": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "outputs": {
+        "exit_code": {
+          "type": "integer",
+          "required": true
+        },
+        "stdout": {
+          "type": "string",
+          "required": true
+        },
+        "stderr": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "requires": {
+        "commands": [
+          "ssh"
+        ],
+        "files": [
+          "key_file",
+          "known_hosts"
+        ]
+      }
+    },
+    "upload": {
+      "description": "Upload a file with SCP",
+      "inputs": {
+        "host": {
+          "type": "string",
+          "required": true
+        },
+        "port": {
+          "type": "integer"
+        },
+        "user": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "duration",
+          "default": "30s"
+        },
+        "key_file": {
+          "type": "path"
+        },
+        "private_key": {
+          "type": "secret"
+        },
+        "known_hosts": {
+          "type": "path"
+        },
+        "proxy_jump": {
+          "type": "string"
+        },
+        "source": {
+          "type": "path",
+          "required": true
+        },
+        "remote_path": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "outputs": {
+        "uploaded": {
+          "type": "boolean",
+          "required": true
+        }
+      },
+      "requires": {
+        "commands": [
+          "scp"
+        ],
+        "files": [
+          "source",
+          "key_file",
+          "known_hosts"
+        ]
+      }
+    },
+    "read_file": {
+      "description": "Read a bounded file with SFTP",
+      "inputs": {
+        "host": {
+          "type": "string",
+          "required": true
+        },
+        "port": {
+          "type": "integer"
+        },
+        "user": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "duration",
+          "default": "30s"
+        },
+        "key_file": {
+          "type": "path"
+        },
+        "private_key": {
+          "type": "secret"
+        },
+        "known_hosts": {
+          "type": "path"
+        },
+        "proxy_jump": {
+          "type": "string"
+        },
+        "remote_path": {
+          "type": "string",
+          "required": true
+        },
+        "sensitive": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_bytes": {
+          "type": "integer",
+          "default": 8388608
+        }
+      },
+      "outputs": {
+        "body": {
+          "type": "string"
+        },
+        "secret_body": {
+          "type": "secret"
+        }
+      },
+      "requires": {
+        "commands": [
+          "ssh",
+          "sftp"
+        ],
+        "files": [
+          "key_file",
+          "known_hosts"
+        ]
+      }
+    },
+    "write_file_atomic": {
+      "description": "Replace an existing regular file atomically (GNU/Linux remote)",
+      "inputs": {
+        "host": {
+          "type": "string",
+          "required": true
+        },
+        "port": {
+          "type": "integer"
+        },
+        "user": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "duration",
+          "default": "30s"
+        },
+        "key_file": {
+          "type": "path"
+        },
+        "private_key": {
+          "type": "secret"
+        },
+        "known_hosts": {
+          "type": "path"
+        },
+        "proxy_jump": {
+          "type": "string"
+        },
+        "remote_path": {
+          "type": "string",
+          "required": true
+        },
+        "body": {
+          "type": "string"
+        },
+        "secret_body": {
+          "type": "secret"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "default": 8388608
+        }
+      },
+      "outputs": {
+        "written": {
+          "type": "boolean",
+          "required": true
+        }
+      },
+      "requires": {
+        "commands": [
+          "ssh",
+          "sftp"
+        ],
+        "files": [
+          "key_file",
+          "known_hosts"
+        ]
+      }
+    }
+  }
+}

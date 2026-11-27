@@ -1,0 +1,6 @@
+bucket: example-bucket
+prefix: project-a
+endpoint: https://s3.example.org
+region: us-east-1
+path_style: true
+write_mode: single-writer

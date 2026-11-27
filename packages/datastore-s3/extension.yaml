@@ -1,0 +1,60 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/datastore-s3",
+  "version": "1.0.0",
+  "runtime": "lua51",
+  "entrypoint": "main.lua",
+  "kind": "datastore",
+  "description": "AWS CLI v2 objects in S3 or MinIO",
+  "guarantees": "Single writer only, enforced externally by the user. Timeout of a write may mean uncertain outcome. Prefix is not access control; configure a unique project namespace and backups.",
+  "config": {
+    "bucket": {
+      "type": "string",
+      "required": true
+    },
+    "prefix": {
+      "type": "string",
+      "required": true
+    },
+    "region": {
+      "type": "string",
+      "default": "us-east-1"
+    },
+    "endpoint": {
+      "type": "string"
+    },
+    "path_style": {
+      "type": "boolean",
+      "default": false
+    },
+    "write_mode": {
+      "type": "string",
+      "required": true
+    },
+    "access_key_id": {
+      "type": "secret"
+    },
+    "secret_access_key": {
+      "type": "secret"
+    },
+    "session_token": {
+      "type": "secret"
+    },
+    "timeout": {
+      "type": "duration",
+      "default": "30s"
+    }
+  },
+  "requires": {
+    "commands": [
+      "aws"
+    ]
+  },
+  "operations": [
+    "get",
+    "put",
+    "delete",
+    "list"
+  ],
+  "provider_api": "runnel.objects/v1"
+}

@@ -1,0 +1,156 @@
+name: Runnel CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Formatting and static checks
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+      - name: Go tests and coverage gates
+        run: |
+          go test -covermode=atomic -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | tee coverage.txt
+          awk '/^total:/ {ok=($3+0 >= 85)} END {exit !ok}' coverage.txt
+          # The runnel package currently contains all critical Go subsystems.
+          go test -coverprofile=coverage-core.out .
+          go tool cover -func=coverage-core.out | tee coverage-core.txt
+          awk '/^total:/ {ok=($3+0 >= 90)} END {exit !ok}' coverage-core.txt
+      - name: Lua packages, provider conformance and Pi skills (not measured as Go coverage)
+        run: go test -count=1 -v -run 'Test(HTTPContract|SSHFakes|KubernetesLuaFake|VaultProvidersAndRedaction|.*DatastoreConformance|S3Fake|ScaffoldInfoAndSkillInstall|LuaFormatsAndYAMLAST|CompositionPersistenceAndStaticCheck)' .
+      - name: Fuzz parsers and archive paths
+        run: |
+          for name in FuzzExpressions FuzzManifest FuzzArchivePaths; do
+            go test -run '^$' -fuzz "^$name$" -fuzztime 5s .
+          done
+      - name: CLI smoke using release build
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/runnel" ./cmd/runnel
+          scratch=$(mktemp -d)
+          cd "$scratch"
+          python3 -m http.server 8023 --bind 127.0.0.1 >http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8023/ >/dev/null && break; sleep .2; done
+          "$RUNNER_TEMP/runnel" init --example http-check
+          "$RUNNER_TEMP/runnel" check
+          "$RUNNER_TEMP/runnel" run --json --set url=http://127.0.0.1:8023/ | jq -e '.schema_version == "runnel.run/v1" and .status == "succeeded"'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-coverage
+          path: |
+            coverage*.out
+            coverage*.txt
+
+  race:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...
+
+  release-build:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        os: [linux, darwin]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: 0
+        run: go build -trimpath -ldflags='-s -w' -o "bin/runnel-$GOOS-$GOARCH" ./cmd/runnel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runnel-${{ matrix.os }}-${{ matrix.arch }}
+          path: bin/runnel-*
+
+  openssh:
+    runs-on: ubuntu-24.04
+    container: debian:12.11-slim
+    steps:
+      - name: Install OpenSSH from pinned distribution snapshot
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates
+          rm -f /etc/apt/sources.list.d/debian.sources
+          printf '%s\n' 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20250701T000000Z/ bookworm main' 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20250701T000000Z/ bookworm-security main' > /etc/apt/sources.list
+          apt-get -o Acquire::Retries=3 update
+          apt-get install -y --no-install-recommends git ca-certificates openssh-server openssh-client
+          mkdir -p /run/sshd
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: RUNNEL_INTEGRATION=ssh go test -run '^TestIntegrationOpenSSH$' -v .
+
+  sops-age:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          mkdir -p "$RUNNER_TEMP/fixture-bin"
+          curl -fsSL https://github.com/getsops/sops/releases/download/v3.10.2/sops-v3.10.2.linux.amd64 -o "$RUNNER_TEMP/fixture-bin/sops"
+          chmod +x "$RUNNER_TEMP/fixture-bin/sops"
+          GOBIN="$RUNNER_TEMP/fixture-bin" go install filippo.io/age/cmd/age-keygen@v1.2.1
+          echo "$RUNNER_TEMP/fixture-bin" >> "$GITHUB_PATH"
+      - run: RUNNEL_INTEGRATION=sops go test -run '^TestIntegrationSOPS$' -v .
+
+  keepassxc:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0 libx11-6 libgl1 libharfbuzz0b
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/keepassxreboot/keepassxc/releases/download/2.7.10/KeePassXC-2.7.10-x86_64.AppImage -o keepass.AppImage
+          chmod +x keepass.AppImage
+          ./keepass.AppImage --appimage-extract >/dev/null
+          echo "$RUNNER_TEMP/squashfs-root/usr/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/squashfs-root/usr/lib/x86_64-linux-gnu:$RUNNER_TEMP/squashfs-root/usr/lib" >> "$GITHUB_ENV"
+      - run: RUNNEL_INTEGRATION=keepassxc go test -run '^TestIntegrationKeePassXC$' -v .
+
+  minio-aws:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.27.23.zip -o "$RUNNER_TEMP/aws.zip"
+          unzip -q "$RUNNER_TEMP/aws.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/aws/dist" >> "$GITHUB_PATH"
+          docker run -d --name runnel-minio -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=runneltest -e MINIO_ROOT_PASSWORD=runnel-test-fixture-password minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
+          for i in $(seq 1 50); do curl -fsS http://127.0.0.1:9000/minio/health/live && exit 0; sleep .2; done
+          docker logs runnel-minio
+          exit 1
+      - env:
+          RUNNEL_INTEGRATION: minio
+          RUNNEL_TEST_MINIO_ENDPOINT: http://127.0.0.1:9000
+        run: go test -run '^TestIntegrationMinIO$' -v .

@@ -1,0 +1,68 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/kubernetes",
+  "version": "1.0.0",
+  "runtime": "lua51",
+  "entrypoint": "main.lua",
+  "kind": "actions",
+  "description": "Read or restart Kubernetes deployments",
+  "requires": {
+    "commands": [
+      "kubectl"
+    ]
+  },
+  "actions": {
+    "deployment_get": {
+      "description": "Get a deployment as JSON",
+      "inputs": {
+        "name": {
+          "type": "string",
+          "required": true
+        },
+        "namespace": {
+          "type": "string",
+          "required": true
+        },
+        "context": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "duration",
+          "default": "30s"
+        }
+      },
+      "outputs": {
+        "deployment": {
+          "type": "object",
+          "required": true
+        }
+      }
+    },
+    "deployment_restart": {
+      "description": "Explicitly restart a deployment",
+      "inputs": {
+        "name": {
+          "type": "string",
+          "required": true
+        },
+        "namespace": {
+          "type": "string",
+          "required": true
+        },
+        "context": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "duration",
+          "default": "30s"
+        }
+      },
+      "outputs": {
+        "restarted": {
+          "type": "boolean",
+          "required": true
+        }
+      }
+    }
+  }
+}

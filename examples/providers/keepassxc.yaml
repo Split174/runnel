@@ -1,0 +1,2 @@
+database: fixture.kdbx
+password_env: RUNNEL_DB_PASSWORD

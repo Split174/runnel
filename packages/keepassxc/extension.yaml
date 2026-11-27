@@ -1,0 +1,34 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/keepassxc",
+  "version": "1.0.0",
+  "runtime": "lua51",
+  "entrypoint": "main.lua",
+  "kind": "vault",
+  "description": "Read an existing KeePassXC database without passing passwords in argv",
+  "requires": {
+    "commands": [
+      "keepassxc-cli"
+    ],
+    "files": [
+      "database"
+    ]
+  },
+  "config": {
+    "database": {
+      "type": "path",
+      "required": true
+    },
+    "password_env": {
+      "type": "string"
+    },
+    "timeout": {
+      "type": "duration",
+      "default": "30s"
+    }
+  },
+  "operations": [
+    "get"
+  ],
+  "provider_api": "runnel.vault/v1"
+}

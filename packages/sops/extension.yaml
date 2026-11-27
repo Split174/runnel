@@ -1,0 +1,31 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/sops",
+  "version": "1.0.0",
+  "runtime": "lua51",
+  "entrypoint": "main.lua",
+  "kind": "vault",
+  "description": "Read string fields from a SOPS/age encrypted YAML or JSON document",
+  "requires": {
+    "commands": [
+      "sops"
+    ],
+    "files": [
+      "file"
+    ]
+  },
+  "config": {
+    "file": {
+      "type": "path",
+      "required": true
+    },
+    "timeout": {
+      "type": "duration",
+      "default": "30s"
+    }
+  },
+  "operations": [
+    "get"
+  ],
+  "provider_api": "runnel.vault/v1"
+}

@@ -1,0 +1,62 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/http",
+  "version": "1.0.0",
+  "runtime": "lua51",
+  "entrypoint": "main.lua",
+  "kind": "actions",
+  "description": "HTTP(S) requests with TLS verification",
+  "actions": {
+    "request": {
+      "description": "Make a bounded HTTP request",
+      "inputs": {
+        "url": {
+          "type": "string",
+          "required": true
+        },
+        "method": {
+          "type": "string",
+          "default": "GET"
+        },
+        "timeout": {
+          "type": "duration",
+          "default": "30s"
+        },
+        "expected_status": {
+          "type": "integer"
+        },
+        "headers": {
+          "type": "object"
+        },
+        "body": {
+          "type": "string"
+        },
+        "bearer_token": {
+          "type": "secret"
+        },
+        "ca_bundle": {
+          "type": "path"
+        }
+      },
+      "outputs": {
+        "status": {
+          "type": "integer",
+          "required": true
+        },
+        "headers": {
+          "type": "object",
+          "required": true
+        },
+        "body": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "requires": {
+        "files": [
+          "ca_bundle"
+        ]
+      }
+    }
+  }
+}

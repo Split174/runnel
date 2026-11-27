@@ -1,0 +1,10 @@
+apiVersion: runnel/v1
+inputs:
+  name: {type: string, required: true}
+  namespace: {type: string, required: true}
+steps:
+  - id: inspect
+    uses: '@runnel/kubernetes.deployment_get'
+    with:
+      name: "${{ inputs.name }}"
+      namespace: "${{ inputs.namespace }}"

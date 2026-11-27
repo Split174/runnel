@@ -1,0 +1,8 @@
+apiVersion: runnel/v1
+inputs:
+  url: {type: string, default: https://example.org}
+steps:
+  - id: healthcheck
+    uses: '@runnel/http.request'
+    with: {url: "${{ inputs.url }}", expected_status: 200}
+    persist: {key: health/latest, value: "${{ steps.healthcheck.outputs.status }}"}

@@ -1,0 +1,7 @@
+{
+  "apiVersion": "runnel.extension/v1",
+  "name": "@runnel/pi-skills",
+  "version": "1.0.0",
+  "kind": "skill",
+  "description": "Project-local workflow and extension skills for Pi"
+}

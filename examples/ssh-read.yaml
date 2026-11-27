@@ -1,0 +1,12 @@
+apiVersion: runnel/v1
+inputs:
+  host: {type: string, required: true}
+  path: {type: string, required: true}
+steps:
+  - id: inspect
+    uses: '@runnel/ssh.read_file'
+    with:
+      host: "${{ inputs.host }}"
+      remote_path: "${{ inputs.path }}"
+      known_hosts: ./known_hosts
+      sensitive: true
