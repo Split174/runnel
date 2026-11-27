@@ -18,6 +18,9 @@ sandbox or a memory guarantee. Host/process timeouts can be shorter.
 - ctx.call('@namespace/name.action', inputs) returns outputs. Declare exact dependency
   versions and permitted actions. Errors can be caught with pcall; host errors have
   code/message fields. ctx.fail(code,message) raises a structured provider error.
+- In an action package's tests/test.lua only, ctx.test_action(name, inputs) returns
+  outputs from the current sources using the workflow validator. It does not need
+  the package under test installed. See 'runnel help extensions'.
 - ctx.secret.wrap(string)/reveal(secret) explicitly mark/unmark. ctx.env.get(name)
   returns nil if unset, ctx.prompt_secret(label) requires a TTY. ctx.log writes stderr.
 - ctx.fs.read(path[,limit]) (default 8 MiB), write(path,bytes) (atomic replacement,

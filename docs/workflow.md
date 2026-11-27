@@ -3,7 +3,12 @@
 Runnel reads runnel.yaml or an explicit filename. Its containing directory is the
 project root. Steps run in order and stop on the first failure. No automatic repeat,
 rollback or universal dry-run. check and doctor only read local metadata, stat paths
-and look for required commands in PATH; they do not execute Lua, vaults or commands.
+and look for required commands in PATH; they do not execute Lua, external commands
+or access the network, vault or datastore. check and run stat files listed in
+requires.files before the first step when their paths come from literals, --set,
+or defaults, including paths interpolated from known inputs. check may omit
+required inputs. Paths that depend on runtime values (for example step outputs)
+are checked when their action runs.
 
     apiVersion: runnel/v1
     inputs:

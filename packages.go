@@ -70,11 +70,16 @@ func validDigest(s string) bool {
 }
 func digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func readLock(root string) (lockFile, error) {
-	l := lockFile{API: "runnel.lock/v1", Packages: map[string]lockEntry{}}
-	b, e := readFile(filepath.Join(root, "runnel.lock"), maxDocument)
+	l, e := readExistingLock(root)
 	if os.IsNotExist(e) {
 		return l, nil
 	}
+	return l, e
+}
+
+func readExistingLock(root string) (lockFile, error) {
+	l := lockFile{API: "runnel.lock/v1", Packages: map[string]lockEntry{}}
+	b, e := readFile(filepath.Join(root, "runnel.lock"), maxDocument)
 	if e != nil {
 		return l, e
 	}
@@ -211,10 +216,16 @@ func (p *project) resolve(name string, allowBuiltin bool) (*pkg, error) {
 		case strings.HasPrefix(entry.Source, "local:"):
 			x, e = loadPackage(os.DirFS(projectPath(p.root, strings.TrimPrefix(entry.Source, "local:"))), entry)
 		default:
-			if entry.Content == "" {
-				return nil, invalid("%s: registry package lacks content digest", name)
+			x, e = p.cachedRegistry(name, entry)
+			if e != nil {
+				const hint = "Run runnel extension restore to recover the pinned package without changing runnel.lock."
+				if os.IsNotExist(e) {
+					return nil, fail(3, "missing_setup", hint, "%s@%s: locked registry package not available locally", name, entry.Version)
+				}
+				problem := issue(fmt.Errorf("%s: %w", name, e))
+				problem.Hint = hint
+				return nil, problem
 			}
-			x, e = loadPackage(os.DirFS(p.cache(entry.SHA)), entry)
 		}
 	}
 	if os.IsNotExist(e) {
@@ -229,7 +240,47 @@ func (p *project) resolve(name string, allowBuiltin bool) (*pkg, error) {
 	p.loaded[name] = x
 	return x, nil
 }
-func (p *project) cache(sha string) string { return filepath.Join(p.root, ".runnel", "packages", sha) }
+
+const packageCacheDir = ".runnel/packages"
+
+func (p *project) cachedRegistry(name string, entry lockEntry) (*pkg, error) {
+	root, e := os.OpenRoot(p.root)
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	if e = noSymlinks(root, packageCacheDir); e != nil {
+		return nil, e
+	}
+	cache, e := root.OpenRoot(packageCacheDir)
+	if e != nil {
+		return nil, e
+	}
+	defer cache.Close()
+	return loadRegistryCache(cache, name, entry)
+}
+
+func loadRegistryCache(cache *os.Root, name string, entry lockEntry) (*pkg, error) {
+	if entry.Content == "" {
+		return nil, invalid("%s: registry package lacks content digest", name)
+	}
+	if e := noSymlinks(cache, entry.SHA); e != nil {
+		return nil, e
+	}
+	r, e := cache.OpenRoot(entry.SHA)
+	if e != nil {
+		return nil, e
+	}
+	defer r.Close()
+	x, e := loadPackage(r.FS(), entry)
+	if e != nil {
+		return nil, e
+	}
+	if x.M.Name != name {
+		return nil, invalid("lock name does not match package manifest")
+	}
+	return x, nil
+}
 func mergeDeps(m manifest, a string) []dependency {
 	return append(append([]dependency{}, m.Requires.Extensions...), m.Actions[a].Requires.Extensions...)
 }
@@ -489,59 +540,136 @@ func (p *project) getPackage(ctx context.Context, name, version string) (*pkg, e
 		if x.Name != name || x.Version != version {
 			continue
 		}
-		b, e := fetch(ctx, x.source, maxPackage)
-		if e != nil {
-			return nil, e
-		}
-		if digest(b) != x.SHA {
-			return nil, invalid("%s: registry archive SHA-256 mismatch", name)
-		}
-		base := filepath.Dir(p.cache(x.SHA))
-		pr, e := os.OpenRoot(p.root)
-		if e != nil {
-			return nil, e
-		}
-		defer pr.Close()
-		if e = pr.MkdirAll(".runnel/packages", 0700); e != nil {
-			return nil, e
-		}
-		stage := ".stage-" + randomHex()
-		sub, e := pr.OpenRoot(".runnel/packages")
-		if e != nil {
-			return nil, e
-		}
-		defer sub.Close()
-		if e = sub.Mkdir(stage, 0700); e != nil {
-			return nil, e
-		}
-		defer sub.RemoveAll(stage)
-		r, e := sub.OpenRoot(stage)
-		if e != nil {
-			return nil, e
-		}
-		e = extractArchive(b, r)
-		r.Close()
-		if e != nil {
-			return nil, e
-		}
-		v, e := loadPackage(os.DirFS(filepath.Join(base, stage)), lockEntry{})
-		if e != nil {
-			return nil, e
-		}
-		if v.M.Name != name || v.M.Version != version {
-			return nil, invalid("archive manifest does not match registry")
-		}
-		v.Entry = lockEntry{version, "registry:" + x.source, x.SHA, v.Entry.SHA}
-		if _, e = sub.Lstat(x.SHA); os.IsNotExist(e) {
-			if e = sub.Rename(stage, x.SHA); e != nil {
-				return nil, e
+		source := x.source
+		if !strings.Contains(source, "://") {
+			if rel, e := filepath.Rel(p.root, source); e == nil && filepath.IsLocal(rel) {
+				source = rel
 			}
-		} else if e != nil {
-			return nil, e
 		}
-		return loadPackage(os.DirFS(p.cache(x.SHA)), v.Entry)
+		return p.cacheRegistryArchive(ctx, name, lockEntry{Version: version, Source: "registry:" + source, SHA: x.SHA})
 	}
 	return nil, missing("no source for %s@%s; configure a compatible registry", name, version)
+}
+
+func (p *project) cacheRegistryArchive(ctx context.Context, name string, entry lockEntry) (*pkg, error) {
+	src := location(p.root, strings.TrimPrefix(entry.Source, "registry:"))
+	b, e := fetch(ctx, src, maxPackage)
+	if e != nil {
+		return nil, fmt.Errorf("%s@%s: read registry archive: %w", name, entry.Version, e)
+	}
+	if digest(b) != entry.SHA {
+		return nil, invalid("%s: registry archive SHA-256 mismatch", name)
+	}
+	root, e := os.OpenRoot(p.root)
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	if e = noSymlinks(root, packageCacheDir); e != nil {
+		return nil, e
+	}
+	if e = root.MkdirAll(packageCacheDir, 0700); e != nil {
+		return nil, e
+	}
+	cache, e := root.OpenRoot(packageCacheDir)
+	if e != nil {
+		return nil, e
+	}
+	defer cache.Close()
+	stage := ".stage-" + randomHex()
+	if e = cache.Mkdir(stage, 0700); e != nil {
+		return nil, e
+	}
+	defer cache.RemoveAll(stage)
+	r, e := cache.OpenRoot(stage)
+	if e != nil {
+		return nil, e
+	}
+	defer r.Close()
+	if e = extractArchive(b, r); e != nil {
+		return nil, e
+	}
+	x, e := loadPackage(r.FS(), lockEntry{})
+	if e != nil {
+		return nil, e
+	}
+	if x.M.Name != name || x.M.Version != entry.Version {
+		return nil, invalid("%s@%s: archive manifest name or version mismatch", name, entry.Version)
+	}
+	if entry.Content != "" && x.Entry.SHA != entry.Content {
+		return nil, invalid("%s: extracted content SHA-256 mismatch", name)
+	}
+	entry.Content = x.Entry.SHA
+	x.Entry = entry
+
+	if _, e = cache.Lstat(entry.SHA); e == nil {
+		if cached, e := loadRegistryCache(cache, name, entry); e == nil {
+			return cached, nil
+		}
+		// Only displace a corrupt entry after verifying its full replacement.
+		old := ".invalid-" + randomHex()
+		if e = cache.Rename(entry.SHA, old); e != nil {
+			return nil, e
+		}
+		if e = cache.Rename(stage, entry.SHA); e != nil {
+			return nil, errors.Join(e, cache.Rename(old, entry.SHA))
+		}
+		defer cache.RemoveAll(old)
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	} else if e = cache.Rename(stage, entry.SHA); e != nil {
+		// Another process may have published the same archive.
+		if cached, err := loadRegistryCache(cache, name, entry); err == nil {
+			return cached, nil
+		}
+		return nil, e
+	}
+	return x, nil
+}
+
+// Restore uses only the lock, never project registry indexes or installation hooks.
+func restorePackages(ctx context.Context, path string) error {
+	root, e := os.OpenRoot(path)
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	if _, e = root.Stat("runnel.lock"); os.IsNotExist(e) {
+		return fail(3, "missing_setup", "Run from a project with a committed runnel.lock.", "runnel.lock not found")
+	} else if e != nil {
+		return e
+	}
+	if e = root.MkdirAll(".runnel", 0700); e != nil {
+		return e
+	}
+	return withLock(root, ".runnel/project.lock", func() error {
+		lock, e := readExistingLock(path)
+		if e != nil {
+			return e
+		}
+		p := &project{root: path, lock: lock, loaded: map[string]*pkg{}}
+		names := make([]string, 0, len(lock.Packages))
+		for name := range lock.Packages {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			entry := lock.Packages[name]
+			if !strings.HasPrefix(entry.Source, "registry:") {
+				if _, e := p.resolve(name, false); e != nil {
+					return e
+				}
+				continue
+			}
+			if _, e := p.cachedRegistry(name, entry); e == nil {
+				continue
+			}
+			if _, e := p.cacheRegistryArchive(ctx, name, entry); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
 }
 func (p *project) install(ctx context.Context, x *pkg, withDeps bool, notify func(string)) error {
 	r, e := os.OpenRoot(p.root)

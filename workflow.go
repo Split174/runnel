@@ -2,6 +2,7 @@ package runnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -331,7 +332,48 @@ func (p *project) checkProvider(s providerSpec, kind string, implicit, commands 
 	}
 	return x, cfg, nil
 }
-func (p *project) check(w workflow, needsRecord bool) error {
+
+var errDeferredFile = errors.New("file path depends on a value not known at preflight")
+
+type filePathExpression string
+
+// Resolve only workflow inputs here. Runtime references must not execute or
+// consult their providers during preflight.
+func (p *project) checkActionFiles(keys []string, fields, inputs map[string]any, owner string) error {
+	paths := make(map[string]any, len(keys))
+	for _, key := range keys {
+		path, _ := fields[key].(string)
+		if expr, ok := fields[key].(filePathExpression); ok {
+			parts, e := parseFragments(string(expr))
+			if e != nil {
+				return e
+			}
+			value, e := expandFragments(parts, func(x *expression) (any, error) {
+				if v, ok := inputs[x.a]; x.kind == "inputs" && ok {
+					return v, nil
+				}
+				return nil, errDeferredFile
+			})
+			if e == errDeferredFile {
+				continue
+			}
+			if e != nil {
+				return fmt.Errorf("field %s: %w", key, e)
+			}
+			v, e := convert(value, "path", p.root)
+			if e != nil {
+				return invalid("field %s: %v", key, e)
+			}
+			path = v.(string)
+		}
+		if path != "" {
+			paths[key] = path
+		}
+	}
+	return validateFiles(keys, paths, owner)
+}
+
+func (p *project) check(w workflow, inputs map[string]any, needsRecord bool) error {
 	known := map[string]schema{}
 	used := needsRecord
 	for _, s := range w.Steps {
@@ -347,11 +389,19 @@ func (p *project) check(w workflow, needsRecord bool) error {
 				return e
 			}
 			spec := p.loaded[name].M.Actions[a]
-			with, e := spec.Inputs.values(s.With, p.root, func(v any, t string) (any, error) { return p.static(v, t, w.Inputs, known, &used) })
+			with, e := spec.Inputs.values(s.With, p.root, func(v any, t string) (any, error) {
+				value, e := p.static(v, t, w.Inputs, known, &used)
+				// Classify the original YAML, not the normalized path. The root
+				// directory itself can legitimately contain expression delimiters.
+				if text, ok := v.(string); e == nil && t == "path" && ok && strings.Contains(text, "${{") {
+					return filePathExpression(text), nil
+				}
+				return value, e
+			})
 			if e != nil {
 				return e
 			}
-			if e = validateFiles(spec.Requires.Files, with, s.Uses); e != nil {
+			if e = p.checkActionFiles(spec.Requires.Files, with, inputs, s.Uses); e != nil {
 				return e
 			}
 			if s.When != nil {
@@ -408,19 +458,36 @@ type runResult struct {
 	Error    *problem     `json:"error,omitempty"`
 }
 
+func expandFragments(parts []fragment, lookup func(*expression) (any, error)) (any, error) {
+	var out strings.Builder
+	for _, part := range parts {
+		if part.expr == nil {
+			out.WriteString(part.text)
+			continue
+		}
+		v, e := lookup(part.expr)
+		if e != nil {
+			return nil, e
+		}
+		if len(parts) == 1 {
+			return v, nil
+		}
+		text, ok := scalar(v)
+		if !ok {
+			return nil, invalid("cannot interpolate a secret or non-scalar value")
+		}
+		out.WriteString(text)
+	}
+	return out.String(), nil
+}
+
 func (s *session) eval(ctx context.Context, v any) (any, error) {
 	return mapValues(v, func(t string) (any, error) {
 		parts, e := parseFragments(t)
 		if e != nil {
 			return nil, e
 		}
-		var out strings.Builder
-		for _, p := range parts {
-			if p.expr == nil {
-				out.WriteString(p.text)
-				continue
-			}
-			x := p.expr
+		return expandFragments(parts, func(x *expression) (any, error) {
 			var y any
 			switch x.kind {
 			case "inputs":
@@ -432,26 +499,15 @@ func (s *session) eval(ctx context.Context, v any) (any, error) {
 					y = v
 				}
 			case "data.get":
-				y, e = s.dataGet(ctx, x.a)
+				return s.dataGet(ctx, x.a)
 			case "vault.get":
-				y, e = s.vaultGet(ctx, x.a, x.b)
+				return s.vaultGet(ctx, x.a, x.b)
 			}
-			if e != nil {
-				return nil, e
-			}
-			if y == nil && x.kind != "data.get" {
+			if y == nil {
 				return nil, invalid("value unavailable: %s.%s %s (step may have been skipped)", x.kind, x.a, x.b)
 			}
-			if len(parts) == 1 {
-				return y, nil
-			}
-			text, ok := scalar(y)
-			if !ok {
-				return nil, invalid("cannot interpolate a secret or non-scalar value")
-			}
-			out.WriteString(text)
-		}
-		return out.String(), nil
+			return y, nil
+		})
 	})
 }
 func (s *session) run(ctx context.Context, w workflow, record bool) (r runResult) {

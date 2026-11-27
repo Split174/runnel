@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -244,6 +245,18 @@ func (c *cli) dispatch(ctx context.Context, a []string) (any, error) {
 		}
 		return p.search(ctx, a[1])
 	case "extension", "skill", "datastore", "data", "vault", "runs":
+		if a[0] == "extension" && len(a) >= 2 && a[1] == "restore" {
+			if e := c.f.only(); e != nil {
+				return nil, e
+			}
+			if len(a) != 2 {
+				return nil, invalid("usage: runnel extension restore")
+			}
+			if e := restorePackages(ctx, c.root); e != nil {
+				return nil, e
+			}
+			return "Restored and verified locked extensions without changing runnel.lock.", nil
+		}
 		p, e := openProject(c.root)
 		if e != nil {
 			return nil, e
@@ -303,7 +316,7 @@ func (c *cli) workflow(ctx context.Context, a []string) (any, error) {
 		return nil, e
 	}
 	record := !c.f.has("no-record")
-	if e = p.check(w, record); e != nil {
+	if e = p.check(w, in, record); e != nil {
 		return nil, e
 	}
 	if a[0] == "doctor" {
@@ -390,7 +403,7 @@ func createExclusive(r *os.Root, path string, data []byte) error {
 }
 func (c *cli) extension(ctx context.Context, a []string) (any, error) {
 	if len(a) != 2 {
-		return nil, invalid("usage: runnel extension info/add/init/test <name|name@version|path>")
+		return nil, invalid("usage: runnel extension info/add/init/test <name|name@version|path> or runnel extension restore")
 	}
 	p := c.s.p
 	switch a[0] {
@@ -495,19 +508,49 @@ func (c *cli) testExtension(ctx context.Context, path string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if x.M.Kind != "skill" {
-		if _, e := fs.Stat(x.FS, "tests/test.lua"); e == nil {
-			if e = c.s.p.verify(x, "", true, nil); e != nil {
-				return nil, e
-			}
-			if _, e = c.s.invoke(ctx, x, "", fixtureOperation, nil, nil); e != nil {
-				return nil, e
-			}
-			return x.M.Name + ": Lua fixture passed", nil
-		}
+	if x.M.Kind == "skill" {
+		return nil, invalid("static skills are tested with skill install in an isolated project")
 	}
+	c.s.p.loaded[x.M.Name] = x // Both suites exercise this snapshot, not any installed version.
+	var summaries []string
+	var errs []error
+	if _, e = fs.Stat(x.FS, "tests/test.lua"); e == nil {
+		if e = c.s.p.verify(x, "", true, nil); e == nil {
+			_, e = c.s.invoke(ctx, x, "", fixtureOperation, nil, nil)
+		}
+		if e != nil {
+			errs = append(errs, fmt.Errorf("tests/test.lua: %w", e))
+		} else {
+			summaries = append(summaries, "Lua fixture passed")
+		}
+	} else if !errors.Is(e, fs.ErrNotExist) {
+		errs = append(errs, e)
+	}
+	if b, e := readFS(x.FS, "tests/cases.yaml", maxDocument); e == nil {
+		n, e := c.testActionCases(ctx, x, b)
+		if e != nil {
+			errs = append(errs, fmt.Errorf("tests/cases.yaml: %w", e))
+		} else {
+			summaries = append(summaries, fmt.Sprintf("%d case(s) passed", n))
+		}
+	} else if !errors.Is(e, fs.ErrNotExist) {
+		errs = append(errs, e)
+	}
+	if e = errors.Join(errs...); e != nil {
+		return nil, e
+	}
+	if len(summaries) == 0 {
+		if x.M.Kind != "actions" {
+			return nil, invalid("Lua providers require tests/test.lua")
+		}
+		return nil, missing("provide tests/cases.yaml or tests/test.lua for %s", x.M.Name)
+	}
+	return x.M.Name + ": " + strings.Join(summaries, "; "), nil
+}
+
+func (c *cli) testActionCases(ctx context.Context, x *pkg, b []byte) (int, error) {
 	if x.M.Kind != "actions" {
-		return nil, invalid("Lua providers require tests/test.lua; static skills are tested with skill install in an isolated project")
+		return 0, invalid("YAML cases are only supported for action packages")
 	}
 	var suite struct {
 		Cases []struct {
@@ -517,33 +560,59 @@ func (c *cli) testExtension(ctx context.Context, path string) (any, error) {
 			Error   string         `yaml:"error,omitempty"`
 		} `yaml:"cases"`
 	}
-	b, e := readFS(x.FS, "tests/cases.yaml", maxDocument)
-	if e != nil {
-		return nil, missing("provide tests/cases.yaml for %s", x.M.Name)
+	if e := strictYAML(b, &suite); e != nil || len(suite.Cases) == 0 {
+		return 0, invalid("invalid or empty extension test suite: %v", e)
 	}
-	if e = strictYAML(b, &suite); e != nil || len(suite.Cases) == 0 {
-		return nil, invalid("invalid or empty extension test suite: %v", e)
-	}
-	c.s.p.loaded[x.M.Name] = x
 	for i, t := range suite.Cases {
+		if !ident.MatchString(t.Action) {
+			return 0, invalid("case %d: invalid action name", i+1)
+		}
 		got, _, e := c.s.action(ctx, x.M.Name+"."+t.Action, t.Inputs, nil)
 		if t.Error != "" {
 			if e != nil && strings.Contains(e.Error(), t.Error) {
 				continue
 			}
-			return nil, fmt.Errorf("case %d: expected an error matching fixture", i+1)
+			return 0, fmt.Errorf("case %d: expected an error matching fixture", i+1)
 		}
 		if e != nil {
-			return nil, fmt.Errorf("case %d: %w", i+1, e)
+			return 0, fmt.Errorf("case %d: %w", i+1, e)
 		}
-		g, _ := json.Marshal(got)
-		w, _ := json.Marshal(t.Outputs)
-		if string(g) != string(w) {
-			return nil, fmt.Errorf("case %d: outputs differ from fixture", i+1)
+		if e = compareFixtureOutputs(got, t.Outputs); e != nil {
+			return 0, fmt.Errorf("case %d: %w", i+1, e)
 		}
 	}
-	return fmt.Sprintf("%s: %d case(s) passed", x.M.Name, len(suite.Cases)), nil
+	return len(suite.Cases), nil
 }
+
+func compareFixtureOutputs(got, want map[string]any) error {
+	keys := make([]string, 0, len(got)+len(want))
+	for k := range got {
+		keys = append(keys, k)
+	}
+	for k := range want {
+		if _, ok := got[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		g, gok := got[key]
+		w, wok := want[key]
+		gb, ge := json.Marshal(g)
+		wb, we := json.Marshal(w)
+		if ge != nil || we != nil {
+			return fmt.Errorf("field %s: cannot compare non-JSON fixture output", key)
+		}
+		if !gok || !wok || string(gb) != string(wb) {
+			return fmt.Errorf("field %s: outputs differ from fixture", key)
+		}
+	}
+	if (got == nil) != (want == nil) {
+		return fmt.Errorf("outputs differ from fixture; use outputs: {} for no outputs")
+	}
+	return nil
+}
+
 func (c *cli) skill(ctx context.Context, a []string) (any, error) {
 	if len(a) != 2 || a[0] != "install" || !c.f.has("project") {
 		return nil, invalid("usage: runnel skill install <package> --project [--force]")

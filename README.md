@@ -10,7 +10,21 @@
     runnel check
     runnel run --json
 
-Пример обращается к https://example.org только при `run`. В CI можно использовать `runnel run --json --set url=http://127.0.0.1:8080` с собственным test server. `check` и `doctor` не выполняют шаги, Lua, внешние команды и запросы к vault/datastore; недостающие локальные зависимости видны до запуска. `run` может менять внешнее состояние. Ошибка не означает откат; проверяйте состояние перед повтором.
+Пример обращается к https://example.org только при `run`. В CI можно использовать `runnel run --json --set url=http://127.0.0.1:8080` с собственным test server. `check` и `doctor` не выполняют шаги, Lua, внешние команды и сетевые запросы. `check` и `run` проверяют обязательные для действий файлы с известными путями до первого шага, включая пути из `--set` и значений по умолчанию. `check` можно запустить без части входов; пути из результатов шагов проверяются во время выполнения. `run` может менять внешнее состояние. Ошибка не означает откат; проверяйте состояние перед повтором.
+
+## Запуск клонированного проекта
+
+Задайте `PROJECT_URL` для проекта, который содержит `runnel.yaml` и `runnel.lock`:
+
+```bash
+git clone "$PROJECT_URL" my-project
+cd my-project
+runnel extension restore
+runnel check
+runnel run
+```
+
+`extension restore` восстанавливает только пакеты, зафиксированные в lock, включая зависимости, по записанным источникам и хешам. Команда не читает индекс реестра, не запускает код пакетов и не меняет lock. Валидный кэш используется без скачивания. Для намеренного обновления используйте `extension add`; `check` и `run` ничего не скачивают.
 
 ## Пакеты первой версии
 
@@ -46,6 +60,8 @@ Vault и datastore настраиваются явно; файл парамет�
     runnel extension test extensions/local/hello
     runnel extension add extensions/local/hello
     runnel extension info @local/hello --json
+
+Если в расширении есть и `tests/cases.yaml`, и `tests/test.lua`, `extension test` запускает оба набора. В Lua-тесте action-пакета используйте `ctx.test_action("hello", {name = "Runnel"})`, чтобы проверить текущий код по тому же контракту, что и `run`, без установки расширения.
 
 [Workflow](docs/workflow.md) · [Lua](docs/lua.md) · [Vault](docs/vault.md) · [Datastore](docs/datastore.md) · [Реестр и lock](docs/extensions.md) · [CLI](docs/cli.md) · [Модель доверия](docs/trust.md). Те же материалы входят в бинарник (`runnel help lua` и др.).
 

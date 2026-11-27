@@ -470,7 +470,18 @@ func (s *session) invoke(ctx context.Context, p *pkg, action, op string, args []
 			return nil, fmt.Errorf("tests/test.lua must return a function")
 		}
 		L.Pop(1)
-		if e = L.CallByParam(lua.P{Fn: check, NRet: 0, Protect: true}, b.host(ctx, p, "", nil), mod); e != nil {
+		host := b.host(ctx, p, "", nil)
+		if p.M.Kind == "actions" {
+			L.SetField(host, "test_action", L.NewFunction(func(L *lua.LState) int {
+				name := L.CheckString(1)
+				if !ident.MatchString(name) {
+					return b.result(nil, invalid("test_action expects an action name from this package"))
+				}
+				outputs, _, e := s.action(ctx, p.M.Name+"."+name, b.table(2), nil)
+				return b.result(outputs, e)
+			}))
+		}
+		if e = L.CallByParam(lua.P{Fn: check, NRet: 0, Protect: true}, host, mod); e != nil {
 			return nil, s.luaError(ctx, e, p)
 		}
 		return true, nil

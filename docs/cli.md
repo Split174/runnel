@@ -9,6 +9,7 @@ Local workflow automation with Lua 5.1 plugins. No daemon, account or AI.
   runnel search <query>
   runnel extension info <name>
   runnel extension add <name@version|local-path> [--with-deps]
+  runnel extension restore
   runnel extension init <name>
   runnel extension test <path>
   runnel skill install <package> --project [--force]
@@ -31,6 +32,19 @@ Local workflow automation with Lua 5.1 plugins. No daemon, account or AI.
 Global options: --json, --non-interactive, --no-color, --verbose. JSON uses stdout
 for a single object and stderr for progress/diagnostics. No colored output is required.
 Without a terminal, with CI set, or with --json/--non-interactive, there are no prompts.
+
+After cloning a project with a runnel.lock, run extension restore, then check and
+run. Restore verifies all pins and fetches missing or damaged registry packages
+from the recorded sources. It does not consult indexes, execute package code, or
+modify runnel.lock. check and run never fetch packages.
+
+Both check and run stat required files before any step if their paths follow from
+literals, --set values or defaults. check can omit required inputs; paths that
+need a runtime value are checked when the relevant step runs.
+
+extension test runs both tests/cases.yaml and tests/test.lua when present. In an
+action package, use ctx.test_action(name, inputs) in the Lua fixture to exercise
+the workflow's action validator. See 'runnel help extensions' for examples.
 
 Exit codes: 0 success; 1 action/provider/I/O failure; 2 usage, schema, or invalid inputs;
 3 missing package, external command, file prerequisite, or configuration; 130 cancellation.

@@ -316,7 +316,7 @@ func (s schema) inputs(sets []string, root string, allowMissing bool) (map[strin
 }
 func validateFiles(keys []string, m map[string]any, owner string) error {
 	for _, key := range keys {
-		if p, ok := m[key].(string); ok && !strings.Contains(p, "${{") {
+		if p, ok := m[key].(string); ok {
 			s, e := os.Stat(p)
 			if e != nil || !s.Mode().IsRegular() {
 				return missing("%s: file for %s not found or not regular: %s", owner, key, p)
